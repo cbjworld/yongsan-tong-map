@@ -737,6 +737,7 @@ function recordHistory() {
   if (historyCurrent === null) { historyCurrent = cur; return; }
   if (cur === historyCurrent) return;
   undoStack.push(historyCurrent);
+  editedSinceLoad = true;
   if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
   redoStack = [];
   historyCurrent = cur;
@@ -1462,7 +1463,7 @@ function finishDrawingNow() {
       parentShape.bans.push(banNum);
       parentShape.bans.sort(function (a, b) { return a - b; });
     }
-    setDrawStatus(parentTongNum + '통 ' + banNum + '반 경계를 추가했습니다 (겹친 부분은 자동 정리됨).', 'ok');
+    setDrawStatus(parentTongNum + '통 ' + banNum + '반 경계를 추가했습니다 (겹친 부분은 자동 정리됨). 지금 ' + parentTongNum + '통의 반: ' + parentShape.bans.join(', ') + ' — 아직 저장 전이니 저장 버튼을 눌러야 반영됩니다.', 'ok');
   } else {
     boundaryRing = ring;
     setDrawStatus('동 외곽선을 갱신했습니다.', 'ok');
@@ -1745,6 +1746,26 @@ function utf8ToBase64(str) {
   return btoa(binary);
 }
 
+// 저장 직전/직후에 "통별 반 목록"을 비교해서, 이번 저장에 새 반이 실제로 들어갔는지 화면에 알려준다.
+var banBaseline = null;
+function banSnapshot() {
+  var o = {};
+  Object.keys(tongShapes).forEach(function (k) {
+    var sh = tongShapes[k];
+    var keys = Object.keys(sh.banShapes || {}).filter(function (b) { return sh.banShapes[b].rings && sh.banShapes[b].rings.length; });
+    o[k] = { list: (sh.bans || []).slice(), withShape: keys.map(Number).sort(function (a, b) { return a - b; }) };
+  });
+  return o;
+}
+function describeBanChange(before, after) {
+  var lines = [];
+  Object.keys(after).forEach(function (k) {
+    var a = after[k].withShape.join(','), b = before && before[k] ? before[k].withShape.join(',') : '';
+    if (a !== b) lines.push(k + '통 반: [' + (b || '없음') + '] → [' + (a || '없음') + ']');
+  });
+  return lines;
+}
+
 function saveToGithub() {
   var s = readGithubSettingsFromForm();
   if (!s.owner || !s.repo) {
@@ -1764,6 +1785,8 @@ function saveToGithub() {
   var path = s.path.replace('{dong}', dongName);
   var data = buildTongJsonObject();
   var contentB64 = utf8ToBase64(JSON.stringify(data, null, 2));
+  var snapNow = banSnapshot();
+  var changeLines = describeBanChange(banBaseline, snapNow);
 
   setGithubStatus('저장 중…', 'ok');
 
@@ -1789,7 +1812,12 @@ function saveToGithub() {
       return j;
     });
   }).then(function () {
-    setGithubStatus(dongName + ' 지도를 저장했습니다. 뷰어를 새로고침하면 반영됩니다.', 'ok');
+    var t38 = snapNow['38'] ? ' / 38통 반: ' + (snapNow['38'].withShape.join(',') || '없음') : '';
+    var msg = dongName + ' 지도를 저장했습니다. 뷰어를 새로고침하면 반영됩니다.' + t38;
+    if (banBaseline && !changeLines.length) msg += ' (주의: 반 구성이 불러왔을 때와 같습니다. 새로 그린 반이 저장 내용에 없다면 그린 뒤 "완성"을 눌렀는지, 반 번호와 통 선택이 맞는지 확인해주세요.)';
+    else if (changeLines.length) msg += ' (이번 저장에서 바뀐 반: ' + changeLines.join(' ; ') + ')';
+    banBaseline = snapNow;
+    setGithubStatus(msg, 'ok');
   }).catch(function (err) {
     setGithubStatus('저장 실패: ' + err.message, 'warn');
   });
@@ -1867,7 +1895,9 @@ function applyTongJsonData(data, sourceLabel) {
     loaded[tongNum] = { rings: rings, bans: item.BAN_LIST || [], banShapes: banShapes, chief: item.COT_LEADER_NAME || '' };
   });
   tongShapes = loaded;
+  banBaseline = banSnapshot();
   resetHistory();
+  editedSinceLoad = false;
   if (data.head && data.head.DONG_NAME) {
     if (ALL_DONG_BOUNDARIES[data.head.DONG_NAME]) document.getElementById('dongSelect').value = data.head.DONG_NAME;
   }
@@ -1887,6 +1917,7 @@ function base64ToUtf8(b64) {
 }
 
 var loadRequestId = 0;
+var editedSinceLoad = false;
 // raw.githubusercontent.com 은 같은 주소를 최대 5분 동안 옛 내용으로 돌려준다(주소 뒤에 시각을
 // 붙여도 소용없다). 그 사이에 불러오면 방금 저장한 내용이 빠진 옛 파일을 받아서, 그 위에서 고쳐
 // 저장하면 앞선 작업이 덮어써진다. 그래서 먼저 브랜치의 가장 최근 저장 번호(commit)를 물어보고,
@@ -1957,6 +1988,11 @@ function loadFromGithub() {
   }).then(function (data) {
     if (stale()) return;
     hideBusy();
+    if (editedSinceLoad) {
+      el.className = 'status warn';
+      el.textContent = '불러오는 사이에 이미 편집을 시작해서, 불러온 내용으로 덮어쓰지 않았습니다. 처음부터 다시 하려면 페이지를 새로고침하세요.';
+      return;
+    }
     applyTongJsonData(data, path);
   }).catch(function (err) {
     if (stale()) return;
