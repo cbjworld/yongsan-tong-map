@@ -1753,7 +1753,13 @@ function banSnapshot() {
   Object.keys(tongShapes).forEach(function (k) {
     var sh = tongShapes[k];
     var keys = Object.keys(sh.banShapes || {}).filter(function (b) { return sh.banShapes[b].rings && sh.banShapes[b].rings.length; });
-    o[k] = { list: (sh.bans || []).slice(), withShape: keys.map(Number).sort(function (a, b) { return a - b; }) };
+    var geo = {};
+    keys.forEach(function (b) {
+      var str = JSON.stringify(sh.banShapes[b].rings), h = 0;
+      for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+      geo[b] = (h >>> 0).toString(36) + '/' + sh.banShapes[b].rings.reduce(function (n, r) { return n + r.length; }, 0);
+    });
+    o[k] = { list: (sh.bans || []).slice(), withShape: keys.map(Number).sort(function (a, b) { return a - b; }), geo: geo };
   });
   return o;
 }
@@ -1762,6 +1768,10 @@ function describeBanChange(before, after) {
   Object.keys(after).forEach(function (k) {
     var a = after[k].withShape.join(','), b = before && before[k] ? before[k].withShape.join(',') : '';
     if (a !== b) lines.push(k + '통 반: [' + (b || '없음') + '] → [' + (a || '없음') + ']');
+    Object.keys(after[k].geo || {}).forEach(function (bn) {
+      var g0 = before && before[k] && before[k].geo ? before[k].geo[bn] : null;
+      if (g0 && g0 !== after[k].geo[bn]) lines.push(k + '통 ' + bn + '반 모양 수정됨');
+    });
   });
   return lines;
 }
@@ -1814,7 +1824,7 @@ function saveToGithub() {
   }).then(function () {
     var t38 = snapNow['38'] ? ' / 38통 반: ' + (snapNow['38'].withShape.join(',') || '없음') : '';
     var msg = dongName + ' 지도를 저장했습니다. 뷰어를 새로고침하면 반영됩니다.' + t38;
-    if (banBaseline && !changeLines.length) msg += ' (주의: 반 구성이 불러왔을 때와 같습니다. 새로 그린 반이 저장 내용에 없다면 그린 뒤 "완성"을 눌렀는지, 반 번호와 통 선택이 맞는지 확인해주세요.)';
+    if (banBaseline && !changeLines.length) msg += ' (직전 저장/불러오기와 비교해 반 목록과 반 모양이 모두 같습니다. 이번에 고친 내용이 없다면 정상입니다.)';
     else if (changeLines.length) msg += ' (이번 저장에서 바뀐 반: ' + changeLines.join(' ; ') + ')';
     banBaseline = snapNow;
     setGithubStatus(msg, 'ok');
